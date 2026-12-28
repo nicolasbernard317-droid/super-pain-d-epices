@@ -1,5 +1,5 @@
 /**
- * manette - v2.1 - 28/12/2026
+ * manette - v2.2 - 28/12/2026
  * Socle commun à tous les jeux de « Mes jeux ». À charger en premier, avant le code du jeu.
  * Règle unique : croix = choisir, A = oui, B = retour, Start = pause du jeu, Select = écran « Continuer / Changer de jeu ».
  * - Le jeu reçoit la manette réellement utilisée, jamais le bouton Select, et rien pendant que l'écran commun est ouvert.
@@ -7,13 +7,15 @@
  * - Manette éteinte en pleine partie : le jeu se fige et attend.
  * - Pas de plein écran sur téléviseur : le navigateur y reprendrait la croix pour son curseur.
  * - Robot : lancé depuis le coin des parents, il joue avec les sauvegardes en lecture seule.
+ * - Appareil relié au partage : la dernière partie est cherchée avant le début du jeu (synchro.js), 5 secondes au plus.
+ * - « Qui joue ? » : mêmes joueurs dans tous les jeux, questions et saisie d'un prénom à la manette, au clavier ou au doigt.
  * - Journal commun : fluidité, manettes, erreurs et temps de jeu, gardés sur l'appareil.
  */
 (function () {
   var MENU = '/Abysses/jeux/', CLE = 'journal-jeux', SELECT = 8, START = 9;
   var lireNatif = navigator.getGamepads, image = window.requestAnimationFrame.bind(window), annulerImage = window.cancelAnimationFrame.bind(window);
   var surTele = !!window.TVBro || /\bTV\b|SmartTV|GoogleTV|BRAVIA|AFT[A-Z]/i.test(navigator.userAgent);
-  var ouvert = false, parti = false, coupee = false, robot = false, virtuelle = null;
+  var ouvert = false, recherche = false, parti = false, coupee = false, robot = false, virtuelle = null;
   try { robot = sessionStorage.getItem('mj-robot') === 'oui'; } catch (e) { robot = false; }
   if (robot) {
     var ecrireNatif = Storage.prototype.setItem;
@@ -37,7 +39,7 @@
   }
   /** Copie remise au jeu : sans Select, et muette tant que l'écran commun est ouvert ou qu'un ancien appui dure. */
   function copie(m) {
-    var muette = ouvert || parti || !libres[m.index], boutons = [].map.call(m.buttons, function (b, i) { return muette || i === SELECT ? RELACHE : b; });
+    var muette = ouvert || recherche || parti || !libres[m.index], boutons = [].map.call(m.buttons, function (b, i) { return muette || i === SELECT ? RELACHE : b; });
     return { id: m.id, index: m.index, connected: true, mapping: m.mapping, timestamp: m.timestamp, buttons: boutons, axes: [].map.call(m.axes, function (v) { return muette ? 0 : v; }), vibrationActuator: m.vibrationActuator };
   }
   function pourLeJeu() {
@@ -53,7 +55,7 @@
   // Figer le jeu : ses images et ses sons attendent la fermeture de l'écran commun
   var attente = [], numero = 0, sons = [], coupes = [];
   window.requestAnimationFrame = function (f) {
-    if (!ouvert) return image(f);
+    if (!ouvert && !recherche) return image(f);
     attente.push({ n: --numero, f: f });
     return numero;
   };
@@ -114,6 +116,65 @@
   window.addEventListener('pagehide', garder);
   document.addEventListener('visibilitychange', function () { if (document.hidden) garder(); });
 
+  // Partie commune aux appareils : cherchée avant que le jeu ne lise ses sauvegardes, ou page relancée si elle est plus récente
+  var cleJeu = jeu.toLowerCase(), partage = null, cachee = 0, avancee = false;
+  try { partage = JSON.parse(localStorage.getItem('mj-partage')); } catch (e) { partage = null; }
+  if (partage && partage.code && !partage.refus && !robot && (partage.actifs || {})[cleJeu]) {
+    var lue = localStorage.getItem(partage.actifs[cleJeu]), fraiche = Math.abs(Date.now() - partage.dernier) < 25000 || navigator.onLine === false, panneau = null;
+    recherche = !fraiche;
+    var commencer = function () {
+      if (window.Synchro) window.Synchro.suivreJeu(cleJeu, lue);
+      if (!recherche) return;
+      if (localStorage.getItem(partage.actifs[cleJeu]) !== lue) {
+        location.reload();
+        return;
+      }
+      recherche = false;
+      if (panneau) panneau.remove();
+      panneau = null;
+      if (!ouvert) reprendre();
+    };
+    if (recherche) {
+      setTimeout(commencer, 5000);
+      setTimeout(function () {
+        if (!recherche || !document.body) return;
+        panneau = document.createElement('div');
+        panneau.textContent = 'On retrouve ta partie…';
+        panneau.style.cssText = 'position:fixed;inset:0;z-index:99997;display:flex;align-items:center;justify-content:center;color:#fff;background:#00205b;font:700 clamp(24px,6vmin,64px) "Segoe UI",Roboto,Arial,sans-serif;text-align:center';
+        document.body.appendChild(panneau);
+      }, 400);
+    }
+    var module = document.createElement('script');
+    module.src = MENU + 'synchro.js';
+    module.onerror = commencer;
+    module.onload = function () {
+      if (!recherche) {
+        commencer();
+        return;
+      }
+      window.Synchro.synchroniser({ jeux: [cleJeu] }).then(function (b) {
+        if (recherche && b.change) location.reload();
+        else commencer();
+      });
+    };
+    document.head.appendChild(module);
+    // Appareil repris après un moment : un autre a peut-être avancé
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
+        cachee = Date.now();
+        return;
+      }
+      if (!window.Synchro || recherche || Date.now() - cachee < 120000) return;
+      window.Synchro.synchroniser({ jeux: [cleJeu] }).then(function (b) {
+        if (!b.recharger || parti) return;
+        ouvrir();
+        if (!ouvert) return;
+        avancee = true;
+        ecrire('Ta partie a avancé !', 'Tu as joué sur un autre appareil. Continue pour la retrouver.');
+      });
+    });
+  }
+
   // Écran commun
   var boite = null, choix = 0, avant = {}, pastille = null, cacher = 0, geste = '', perdue = 0, restantes = 0, aide = false;
   var STYLE = '#mj-ecran{position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4vmin;padding:4vmin;color:#fff;background:rgba(0,20,60,.93);font-family:"Segoe UI",Roboto,Arial,sans-serif;text-align:center;touch-action:manipulation;-webkit-user-select:none;user-select:none}' +
@@ -121,6 +182,10 @@
     '#mj-ecran div{display:flex;flex-wrap:wrap;justify-content:center;gap:4vmin}#mj-ecran button{width:min(78vw,46vmin);min-height:36vmin;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2.4vmin;border:0;border-radius:3.4vmin;outline:3px solid #3d65a8;color:#fff;background:#163a7a;font:700 clamp(20px,4.6vmin,46px)/1.15 "Segoe UI",Roboto,Arial,sans-serif;cursor:pointer}' +
     '#mj-ecran button.vise{outline:1.2vmin solid #e07a00;background:#0077c8;transform:scale(1.05)}#mj-ecran svg{width:15vmin;height:15vmin;fill:#fff}' +
     '#mj-pastille{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99998;padding:12px 26px;border:2px solid #7cc4fa;border-radius:40px;color:#fff;background:#00205b;font:700 clamp(16px,2.8vmin,28px) "Segoe UI",Roboto,Arial,sans-serif;cursor:pointer;max-width:94vw}' +
+    '#mj-question{position:fixed;inset:0;z-index:99999;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:clamp(10px,2.4vmin,26px);padding:3vmin;color:#fff;background:#00205b;font-family:"Segoe UI",Roboto,Arial,sans-serif;text-align:center;touch-action:manipulation;-webkit-user-select:none;user-select:none}#mj-question[hidden]{display:none}' +
+    '#mj-question h2{margin:0;font-size:clamp(24px,6.4vmin,64px);line-height:1.15;color:#fff}#mj-question p{margin:0;font-size:clamp(16px,3.2vmin,30px);color:#dcebfb}#mj-question p:empty{display:none}#mj-question output{min-height:1.3em;font-weight:700;font-size:clamp(26px,6vmin,60px);color:#7cc4fa}' +
+    '#mj-question div{display:grid;gap:clamp(6px,1.6vmin,18px);width:min(94vw,150vmin)}#mj-question button{min-width:0;min-height:clamp(44px,10vmin,110px);padding:6px;border:0;border-radius:clamp(8px,1.8vmin,18px);outline:2px solid #3d65a8;color:#fff;background:#163a7a;font:700 clamp(18px,3.8vmin,38px)/1.15 "Segoe UI",Roboto,Arial,sans-serif;cursor:pointer}' +
+    '#mj-question small{display:block;margin-top:4px;font-weight:400;font-size:.62em;color:#dcebfb}#mj-question button.vise{outline:clamp(4px,.9vmin,9px) solid #e07a00;background:#0077c8}#mj-question .lettres button{min-height:clamp(38px,9vmin,96px)}' +
     '@media (orientation:portrait){#mj-ecran button{min-height:26vmin;width:min(80vw,70vmin)}}';
   var GESTES = ['pointerdown', 'pointermove', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'mousedown', 'mousemove', 'mouseup', 'click', 'wheel'];
   function isoler(e) { GESTES.forEach(function (n) { e.addEventListener(n, function (x) { x.stopPropagation(); }); }); }
@@ -189,8 +254,179 @@
   }
   function valider(i) {
     if (i) partir();
+    else if (avancee) location.reload();
     else fermer();
   }
+  // Questions posées par un jeu : le jeu est figé, la réponse est une promesse
+  var question = null;
+  function poser(titre, texte, libelles, colonnes, choisi, repondre) {
+    var section = document.createElement('section'), grille = document.createElement('div');
+    if (!boite) construire();
+    section.id = 'mj-question';
+    section.setAttribute('role', 'dialog');
+    section.setAttribute('aria-modal', 'true');
+    section.innerHTML = '<h2></h2><p></p><output></output>';
+    section.querySelector('h2').textContent = titre;
+    section.querySelector('p').textContent = texte || '';
+    grille.style.gridTemplateColumns = 'repeat(' + colonnes + ',minmax(0,1fr))';
+    question = { section: section, boutons: [], colonnes: colonnes, rang: 0, repondre: repondre, taper: null };
+    libelles.forEach(function (l, i) {
+      var b = document.createElement('button'), d;
+      b.type = 'button';
+      b.textContent = l.nom || l;
+      if (l.detail) {
+        d = document.createElement('small');
+        d.textContent = l.detail;
+        b.appendChild(d);
+      }
+      // Dernier choix seul sur sa ligne : il la prend en entier
+      if (l.large || i && i === libelles.length - 1 && i % colonnes === 0) b.style.gridColumn = l.large ? 'span ' + l.large : '1 / -1';
+      b.addEventListener('click', function () { if (question) question.repondre(i); });
+      // Une souris immobile sous la question ne doit rien choisir
+      b.addEventListener('pointermove', function (e) { if (question && e.pointerType === 'mouse' && (e.movementX || e.movementY)) choisirBouton(i); });
+      question.boutons.push(b);
+      grille.appendChild(b);
+    });
+    section.appendChild(grille);
+    isoler(section);
+    document.body.appendChild(section);
+    pastille.hidden = true;
+    if (!ouvert) figer();
+    ouvert = true;
+    choisirBouton(Math.max(0, choisi || 0));
+    return section;
+  }
+  function choisirBouton(i) {
+    question.rang = i;
+    question.boutons.forEach(function (b, k) { b.classList.toggle('vise', k === i); });
+    question.boutons[i].scrollIntoView({ block: 'nearest' });
+  }
+  /** Bouton le plus proche dans une direction ; à gauche et à droite, on suit l'ordre de lecture. */
+  function deplacer(x, y) {
+    var ici = question.boutons[question.rang].getBoundingClientRect(), n = question.boutons.length, meilleur = -1, note = Infinity;
+    if (x) {
+      choisirBouton((question.rang + x + n) % n);
+      return;
+    }
+    question.boutons.forEach(function (b, i) {
+      var r = b.getBoundingClientRect(), dy = (r.top - ici.top) * y, s = dy * 10 + Math.abs(r.left + r.width / 2 - ici.left - ici.width / 2);
+      if (dy > 4 && s < note) {
+        note = s;
+        meilleur = i;
+      }
+    });
+    if (meilleur >= 0) choisirBouton(meilleur);
+  }
+  function clore() {
+    question.section.remove();
+    question = null;
+    ouvert = false;
+    libres = {};
+    avant = {};
+    reprendre();
+  }
+  /**
+   * Pose une question à choix.
+   * @param {Object} o { titre, texte, choix: [texte ou { nom, detail }], colonnes, choisi }
+   * @return {Promise<number>} Rang du choix, ou -1 avec B
+   */
+  function demander(o) {
+    return new Promise(function (suite) {
+      poser(o.titre, o.texte, o.choix, o.colonnes || 1, o.choisi, function (i) {
+        clore();
+        suite(i);
+      });
+    });
+  }
+  /**
+   * Fait taper un nom.
+   * @param {Object} o { titre, initial, bouton, refus : fonction qui renvoie un message si le nom ne convient pas }
+   * @return {Promise<string|null>} null avec B
+   */
+  function nommer(o) {
+    o = o || {};
+    var lettres = 'ABCDEFGHIJKLMNOPQRSTUVWXYZÉÈÇ-'.split(''), prenom = o.initial || '';
+    return new Promise(function (suite) {
+      var section = poser(o.titre || 'Comment tu t\'appelles ?', '', lettres.concat({ nom: 'Effacer', large: 3 }, { nom: 'Espace', large: 3 }, { nom: o.bouton || 'C\'est moi !', large: 4 }), 10, prenom ? 32 : 0, function (i) {
+        if (i < 0) {
+          clore();
+          suite(null);
+        } else if (i === 30) prenom = prenom.slice(0, -1);
+        else if (i === 31) prenom = prenom && !/ $/.test(prenom) ? prenom + ' ' : prenom;
+        else if (i === 32) {
+          var refus = !prenom.trim() ? 'Écris un nom pour jouer.' : o.refus && o.refus(prenom.trim());
+          if (!refus) {
+            clore();
+            suite(prenom.trim());
+          } else section.querySelector('p').textContent = refus;
+          return;
+        } else if (prenom.length < 12) prenom += !prenom || /[ -]$/.test(prenom) ? lettres[i] : lettres[i].toLowerCase();
+        montrer();
+      });
+      function montrer() {
+        section.querySelector('p').textContent = '';
+        section.querySelector('output').textContent = prenom + (prenom.length < 12 ? '_' : '');
+      }
+      section.lastChild.className = 'lettres';
+      question.taper = function (touche) {
+        if (/^\d$/.test(touche) && prenom.length < 12) {
+          prenom += touche;
+          montrer();
+        }
+        var i = touche === 'Backspace' ? 30 : touche === ' ' ? 31 : lettres.indexOf(touche.toUpperCase());
+        if (i < 0) return;
+        question.repondre(i);
+        choisirBouton(32);
+      };
+      montrer();
+    });
+  }
+
+  // Les joueurs, les mêmes dans tous les jeux. Un invité est reconnu à son prénom.
+  var JOUEURS = [{ id: 'mae', nom: 'Maé' }, { id: 'lenny', nom: 'Lenny' }, { id: 'tiphanie', nom: 'Tiphanie' }, { id: 'nicolas', nom: 'Nicolas' }];
+  /** Identifiant d'un prénom : celui de la famille, sinon « invite-… ». */
+  function idJoueur(nom) {
+    var simple = String(nom).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '');
+    return JOUEURS.some(function (j) { return j.id === simple; }) ? simple : 'invite-' + simple;
+  }
+  /** Identifiant d'une partie : celui du joueur pour sa première, sinon « joueur~nom-de-la-partie ». */
+  function idPartie(joueur, nom) {
+    var simple = String(nom).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    return !simple || simple === 'partie-1' ? joueur : joueur + '~' + simple;
+  }
+  /**
+   * Reprendre une partie du joueur, ou en commencer une nouvelle, qui reçoit un nom.
+   * @param {Object} o { joueur: identifiant, prenom, parties: [{ id, nom, detail }] de la plus récente à la plus ancienne }
+   * @return {Promise<{id: string, nouvelle: string}|null>} nouvelle : nom de la partie à créer, vide pour une reprise
+   */
+  function choisirPartie(o) {
+    function prise(nom) { return o.parties.some(function (p) { return p.id === idPartie(o.joueur, nom); }); }
+    function creer() {
+      var n = o.parties.length + 1;
+      while (prise('Partie ' + n)) n++;
+      return nommer({ titre: 'Quel nom pour ta partie ?', initial: 'Partie ' + n, bouton: 'C\'est parti !', refus: function (nom) { return prise(nom) ? 'Ce nom est déjà pris. Choisis-en un autre.' : ''; } }).then(function (nom) {
+        if (nom === null) return o.parties.length ? choisirPartie(o) : null;
+        return { id: idPartie(o.joueur, nom), nouvelle: nom };
+      });
+    }
+    if (!o.parties.length) return creer();
+    return demander({ titre: o.prenom + ', on reprend ?', choix: o.parties.map(function (p) { return { nom: p.nom, detail: p.detail }; }).concat({ nom: '+ Nouvelle partie', detail: 'Les autres sont gardées' }), choisi: 0 }).then(function (i) {
+      if (i < 0) return null;
+      return o.parties[i] ? { id: o.parties[i].id, nouvelle: '' } : creer();
+    });
+  }
+  function dernierJoueur() {
+    try { return JSON.parse(localStorage.getItem('mj-joueur')) || {}; } catch (e) { return {}; }
+  }
+  /** Retient qui joue sur cet appareil, pour le proposer en premier la prochaine fois. */
+  function retenirJoueur(id, nom) {
+    var j = dernierJoueur();
+    j.id = id;
+    if (/^invite-/.test(id)) j.invite = nom;
+    try { localStorage.setItem('mj-joueur', JSON.stringify(j)); } catch (e) { return; }
+    partie.joueur = nom;
+  }
+
   function annoncer(texte, duree) {
     if (ouvert || parti || !document.body) return;
     if (!boite) construire();
@@ -219,10 +455,19 @@
     if (!ouvert) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (question) {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') deplacer(e.key === 'ArrowRight' ? 1 : -1, 0);
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') deplacer(0, e.key === 'ArrowDown' ? 1 : -1);
+      else if (e.repeat && e.key !== 'Backspace') return;
+      else if (question.taper && (e.key.length === 1 || e.key === 'Backspace')) question.taper(e.key);
+      else if (e.key === 'Enter' || e.key === ' ') question.boutons[question.rang].click();
+      else if (e.key === 'Escape' || e.key === 'Backspace') question.repondre(-1);
+      return;
+    }
     if (e.repeat) return;
     if (/^Arrow/.test(e.key)) viser(/Right|Down/.test(e.key) ? 1 : 0);
     else if (e.key === 'Enter' || e.key === ' ') valider(choix);
-    else if (e.key === 'Escape' || e.key === 'Backspace') fermer();
+    else if (e.key === 'Escape' || e.key === 'Backspace') valider(0);
   }, true);
   window.addEventListener('pointerdown', function () {
     geste = 'doigt';
@@ -234,7 +479,7 @@
     if (window.TVBro) setTimeout(function () { annoncer('Changer de jeu', 6000); }, 50);
   }, true);
 
-  var tenuStart = 0, dernier = 0, sauve = 0;
+  var repeter = 0, tenuStart = 0, dernier = 0, sauve = 0;
   function suivre(t) {
     image(suivre);
     var l = manettes(), d = t - dernier, etats = {}, neufs = {}, start = false;
@@ -248,7 +493,9 @@
       }
       if (partie.manettes.length < 4 && partie.manettes.indexOf(m.id) < 0) partie.manettes.push(m.id);
       // Chaque manette est comparée à elle-même : un axe bloqué sur une télécommande ne gêne pas les autres
-      var ancien = avant[m.index], e = { occupee: occupee, g: appuye(m, 14) || appuye(m, 12) || x < -0.6 || y < -0.6, d: appuye(m, 15) || appuye(m, 13) || x > 0.6 || y > 0.6, a: appuye(m, 0), b: appuye(m, 1), select: appuye(m, SELECT) };
+      var ancien = avant[m.index], e = { occupee: occupee, g: appuye(m, 14) || appuye(m, 12) || x < -0.6 || y < -0.6, d: appuye(m, 15) || appuye(m, 13) || x > 0.6 || y > 0.6, a: appuye(m, 0), b: appuye(m, 1), select: appuye(m, SELECT), gauche: appuye(m, 14) || x < -0.6, droite: appuye(m, 15) || x > 0.6, haut: appuye(m, 12) || y < -0.6, bas: appuye(m, 13) || y > 0.6 };
+      // Croix vraiment tenue : un axe déjà penché à l'arrivée ne compte pas
+      ['gauche', 'droite', 'haut', 'bas'].forEach(function (s) { e['tenu ' + s] = !!ancien && e[s] && (!ancien[s] || !!ancien['tenu ' + s]); });
       if (ancien) Object.keys(e).forEach(function (k) { neufs[k] = neufs[k] || e[k] && !ancien[k]; });
       start = start || appuye(m, START);
       if (ancien && occupee && !ancien.occupee && m.timestamp) {
@@ -263,12 +510,22 @@
     // Start tenu : même écran, pour les manettes sans Select
     if (!start) tenuStart = 0;
     else if (!tenuStart) tenuStart = t;
-    if (!document.hidden && !parti) {
-      if (ouvert) {
+    if (!document.hidden && !parti && !recherche) {
+      if (question) {
+        // Croix gardée appuyée : le choix continue d'avancer
+        var tenus = {};
+        Object.keys(etats).forEach(function (k) { ['gauche', 'droite', 'haut', 'bas'].forEach(function (s) { tenus[s] = tenus[s] || neufs[s] || etats[k]['tenu ' + s] && t > repeter; }); });
+        if (tenus.gauche || tenus.droite || tenus.haut || tenus.bas) {
+          repeter = t + (neufs.gauche || neufs.droite || neufs.haut || neufs.bas ? 420 : 130);
+          deplacer(tenus.gauche ? -1 : tenus.droite ? 1 : 0, tenus.haut ? -1 : tenus.bas ? 1 : 0);
+        }
+        if (neufs.a) question.boutons[question.rang].click();
+        else if (neufs.b) question.repondre(-1);
+      } else if (ouvert) {
         if (neufs.g) viser(0);
         else if (neufs.d) viser(1);
         if (neufs.a) valider(choix);
-        else if (neufs.b || neufs.select) fermer();
+        else if (neufs.b || neufs.select) valider(0);
       } else if (neufs.select || robot && neufs.occupee || tenuStart && t - tenuStart > 1200) {
         tenuStart = Infinity;
         ouvrir();
@@ -322,5 +579,5 @@
     s.onerror = function () { annoncer('Le robot a besoin du réseau', 8000); };
     document.head.appendChild(s);
   });
-  window.MesJeux = { ouvrir: ouvrir, partir: partir, noter: noter, fige: function () { return ouvert; }, manetteVirtuelle: function (m) { virtuelle = m; } };
+  window.MesJeux = { JOUEURS: JOUEURS, idJoueur: idJoueur, dernierJoueur: dernierJoueur, retenirJoueur: retenirJoueur, demander: demander, nommer: nommer, idPartie: idPartie, choisirPartie: choisirPartie, ouvrir: ouvrir, partir: partir, noter: noter, fige: function () { return ouvert; }, manetteVirtuelle: function (m) { virtuelle = m; } };
 })();
