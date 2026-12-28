@@ -1,9 +1,9 @@
 /**
- * manette - v1.0 - 28/12/2026
+ * manette - v1.1 - 28/12/2026
  * Commun à tous les jeux de la bibliothèque, à charger avant le code du jeu :
  * - la manette utilisée passe en premier, même si la télécommande d'un téléviseur occupe la première place ;
  * - pas de plein écran sur téléviseur : le navigateur y reprendrait la croix pour son curseur ;
- * - Start ou Select tenu 1,5 s ramène à la bibliothèque « Mes jeux ».
+ * - Start ou Select tenu 1,5 s ramène à la bibliothèque « Mes jeux », comme le bouton Quitter du jeu.
  */
 (function () {
   var MENU = '/Abysses/jeux/', TENUE = 1500, natif = navigator.getGamepads, active = -1, repos = {}, depuis = 0, parti = false, pastille = null, cacher = 0;
@@ -43,6 +43,14 @@
     if (venu) history.back();
     setTimeout(function () { location.href = MENU; }, venu ? 900 : 0);
   }
+  // Quitter un jeu ramène à la bibliothèque ; seul un jeu installé et ouvert directement se ferme vraiment
+  var fermer = window.close;
+  window.close = function () {
+    var seul = window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches, venu = false;
+    try { venu = !!sessionStorage.getItem('mes-jeux'); } catch (e) { venu = false; }
+    if (seul && !venu && !window.TVBro) fermer.call(window);
+    else retour();
+  };
   function montrer(texte, part, duree) {
     if (!document.body) return;
     if (!pastille) {
