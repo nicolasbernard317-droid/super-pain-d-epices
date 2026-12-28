@@ -1,5 +1,5 @@
 /**
- * manette - v2.3 - 28/12/2026
+ * manette - v2.5 - 28/12/2026
  * Socle commun à tous les jeux de « Mes jeux ». À charger en premier, avant le code du jeu.
  * Règle unique : croix = choisir, A = oui, B = retour, Start = pause du jeu, Select = écran « Continuer / Changer de jeu ».
  * - Le jeu reçoit la manette réellement utilisée, jamais le bouton Select, et rien pendant que l'écran commun est ouvert.
@@ -9,7 +9,10 @@
  * - Robot : lancé depuis le coin des parents, il joue avec les sauvegardes en lecture seule.
  * - Appareil relié au partage : la dernière partie est cherchée avant le début du jeu (synchro.js), 5 secondes au plus.
  * - « Qui joue ? » : mêmes joueurs dans tous les jeux, questions et saisie d'un prénom à la manette, au clavier ou au doigt.
+ * - Jeu rangé dans le dossier d'un autre : son nom est lu dans data-jeu, sur la balise html de sa page.
  * - Journal commun : fluidité, manettes, erreurs et temps de jeu, gardés sur l'appareil.
+ * - Essais : pour chaque niveau tenté, le résultat, la durée, le nombre d'essais et l'endroit de chaque souci. Un essai jamais fini est noté « arrêté ».
+ * - « C'était bien ? » : trois visages, une fois par jour et par jeu au plus, « Passer » est déjà choisi.
  */
 (function () {
   var MENU = '/Abysses/jeux/', CLE = 'journal-jeux', SELECT = 8, START = 9;
@@ -90,11 +93,78 @@
     if (Element.prototype[nom]) Element.prototype[nom] = function () { return Promise.reject(new TypeError('Plein écran inutile sur téléviseur')); };
   });
 
-  // Journal : une ligne par partie, les 6 dernières de chaque jeu
-  var jeu = location.pathname.split('/')[1] || 'jeu', partie = { date: Date.now(), duree: 0, images: 0, temps: 0, lentes: 0, longues: 0, delais: 0, appuis: 0, menus: 0, coupures: 0, manettes: [], erreurs: [], ecran: '', robot: robot, resultats: [] };
-  function noter(texte) {
-    partie.resultats = partie.resultats.concat(String(texte).slice(0, 60)).slice(-12);
+  // Journal : une ligne par partie, les 20 dernières de chaque jeu
+  var RESULTATS = 12, FICHES = 20;
+  var jeu = document.documentElement.getAttribute('data-jeu') || location.pathname.split('/')[1] || 'jeu', partie = nouvelleFiche(), essai = null, tentatives = {}, joue = 0;
+  function nouvelleFiche() { return { date: Date.now(), duree: 0, images: 0, temps: 0, lentes: 0, longues: 0, delais: 0, appuis: 0, menus: 0, coupures: 0, manettes: [], erreurs: [], ecran: '', robot: robot, resultats: [] }; }
+  /** Fiche pleine, ou autre joueur : la suite s'écrit sur une nouvelle, rien n'est perdu. */
+  function tournerFiche() {
+    var avant = partie;
     garder();
+    partie = nouvelleFiche();
+    partie.date = Math.max(partie.date, avant.date + 1);
+    partie.joueur = avant.joueur;
+    partie.manettes = avant.manettes.slice();
+    if (essai) essai.debut -= avant.duree;
+  }
+  function noter(texte) {
+    if (partie.resultats.length >= RESULTATS) tournerFiche();
+    partie.resultats.push(String(texte).slice(0, 110));
+    garder();
+  }
+
+  // Essais : un niveau tenté, avec l'endroit de chaque souci
+  function endroit() {
+    try { if (essai.ou) essai.lieu = String(essai.ou()); } catch (e) { essai.ou = null; }
+    return essai.lieu;
+  }
+  /** « 1-2 Moyen : perdu à 40 %, 84 s, essai 2, 3 soucis (chute 38 % x2, singe 12 %) » : les soucis les plus fréquents d'abord. */
+  function phrase(resultat, detail) {
+    var n = 0, texte = essai.nom + ' : ' + resultat + (resultat !== 'gagné' && endroit() ? ' à ' + essai.lieu : '') + ', ' + Math.round(partie.duree - essai.debut) + ' s' + (essai.numero > 1 ? ', essai ' + essai.numero : '') + (detail ? ', ' + detail : '');
+    var l = Object.keys(essai.soucis).map(function (k) {
+      n += essai.soucis[k];
+      return [k, essai.soucis[k]];
+    }).sort(function (a, b) { return b[1] - a[1]; }), liste = '';
+    if (!n) return texte;
+    texte += ', ' + n + (n > 1 ? ' soucis' : ' souci');
+    l.every(function (c) {
+      var ajout = (liste ? ', ' : '') + c[0] + (c[1] > 1 ? ' x' + c[1] : '');
+      if (texte.length + liste.length + ajout.length > 106) return false;
+      liste += ajout;
+      return true;
+    });
+    return texte + (liste ? ' (' + liste + ')' : '');
+  }
+  /**
+   * Un niveau commence. Celui d'avant, s'il n'est pas fini, est noté « recommencé » ou « arrêté ».
+   * @param {string} nom Niveau et difficulté, court
+   * @param {Function} [ou] Donne l'endroit actuel, en quelques lettres : « 40 % », « 32 s »
+   */
+  function commencer(nom, ou) {
+    var d = dernierJoueur(), connu;
+    if (essai) finir(essai.nom === nom ? 'recommencé' : 'arrêté');
+    if (!partie.joueur && d.id) {
+      connu = JOUEURS.filter(function (j) { return j.id === d.id; })[0];
+      partie.joueur = connu ? connu.nom : d.invite;
+    }
+    if (partie.resultats.length >= RESULTATS) tournerFiche();
+    tentatives[nom] = (tentatives[nom] || 0) + 1;
+    essai = { nom: nom, ou: ou || null, lieu: '', debut: partie.duree, numero: tentatives[nom], soucis: {} };
+  }
+  /** Un coup reçu, une chute, une bille perdue. lieu : l'endroit, sinon celui du niveau. */
+  function souci(quoi, lieu) {
+    if (!essai) return;
+    var k = String(quoi || 'coup') + ' ' + (lieu === undefined ? endroit() : lieu);
+    k = k.trim();
+    essai.soucis[k] = (essai.soucis[k] || 0) + 1;
+  }
+  /** Fin du niveau. resultat : « gagné », « perdu », « arrêté » ou « fini ». Sans niveau en cours, ne fait rien. */
+  function finir(resultat, detail) {
+    if (!essai) return;
+    var texte = phrase(resultat, detail);
+    if (resultat === 'gagné') tentatives[essai.nom] = 0;
+    essai = null;
+    noter(texte);
   }
   function noterErreur(texte) {
     texte = String(texte || 'erreur').slice(0, 140);
@@ -102,12 +172,14 @@
   }
   function garder() {
     var j;
-    if (partie.duree < 3 && !partie.erreurs.length) return;
+    if (partie.duree < 3 && !partie.erreurs.length && !partie.resultats.length) return;
     try { j = JSON.parse(localStorage.getItem(CLE)) || {}; } catch (e) { j = {}; }
+    // L'essai en cours est écrit d'avance : si la page se ferme, on sait où le joueur s'est arrêté
+    var fini = partie.resultats;
     partie.ecran = window.innerWidth + ' x ' + window.innerHeight + ' (x' + Math.round(100 * (window.devicePixelRatio || 1)) / 100 + ')';
     var fiche = j[jeu] || { parties: [] };
     fiche.nom = document.title;
-    fiche.parties = fiche.parties.filter(function (p) { return p.date !== partie.date; }).concat(partie).slice(-6);
+    fiche.parties = fiche.parties.filter(function (p) { return p.date !== partie.date; }).concat(essai ? Object.assign({}, partie, { resultats: fini.concat(phrase('arrêté')) }) : partie).slice(-FICHES);
     j[jeu] = fiche;
     try { localStorage.setItem(CLE, JSON.stringify(j)); } catch (e) { return; }
   }
@@ -200,7 +272,7 @@
     '#mj-question{position:fixed;inset:0;z-index:99999;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:clamp(10px,2.4vmin,26px);padding:3vmin;color:#fff;background:#00205b;font-family:"Segoe UI",Roboto,Arial,sans-serif;text-align:center;touch-action:manipulation;-webkit-user-select:none;user-select:none}#mj-question[hidden]{display:none}' +
     '#mj-question h2{margin:0;font-size:clamp(24px,6.4vmin,64px);line-height:1.15;color:#fff}#mj-question p{margin:0;font-size:clamp(16px,3.2vmin,30px);color:#dcebfb}#mj-question p:empty{display:none}#mj-question output{min-height:1.3em;font-weight:700;font-size:clamp(26px,6vmin,60px);color:#7cc4fa}' +
     '#mj-question div{display:grid;gap:clamp(6px,1.6vmin,18px);width:min(94vw,150vmin)}#mj-question button{min-width:0;min-height:clamp(44px,10vmin,110px);padding:6px;border:0;border-radius:clamp(8px,1.8vmin,18px);outline:2px solid #3d65a8;color:#fff;background:#163a7a;font:700 clamp(18px,3.8vmin,38px)/1.15 "Segoe UI",Roboto,Arial,sans-serif;cursor:pointer}' +
-    '#mj-question small{display:block;margin-top:4px;font-weight:400;font-size:.62em;color:#dcebfb}#mj-question button.vise{outline:clamp(4px,.9vmin,9px) solid #e07a00;background:#0077c8}#mj-question .lettres button{min-height:clamp(38px,9vmin,96px)}' +
+    '#mj-question small{display:block;margin-top:4px;font-weight:400;font-size:.62em;color:#dcebfb}#mj-question button.vise{outline:clamp(4px,.9vmin,9px) solid #e07a00;background:#0077c8}#mj-question .lettres button{min-height:clamp(38px,9vmin,96px)}#mj-question .visages button:not(:last-child){font-size:clamp(44px,15vmin,150px)}#mj-question .visages small{margin:0;font-size:.32em;font-weight:700;color:#fff}' +
     '@media (orientation:portrait){#mj-ecran button{min-height:26vmin;width:min(80vw,70vmin)}}';
   var GESTES = ['pointerdown', 'pointermove', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'mousedown', 'mousemove', 'mouseup', 'click', 'wheel'];
   function isoler(e) { GESTES.forEach(function (n) { e.addEventListener(n, function (x) { x.stopPropagation(); }); }); }
@@ -438,8 +510,41 @@
     var j = dernierJoueur();
     j.id = id;
     if (/^invite-/.test(id)) j.invite = nom;
-    try { localStorage.setItem('mj-joueur', JSON.stringify(j)); } catch (e) { return; }
+    if (essai && partie.joueur !== nom) finir('arrêté');
+    if (partie.joueur && partie.joueur !== nom && partie.resultats.length) tournerFiche();
     partie.joueur = nom;
+    try { localStorage.setItem('mj-joueur', JSON.stringify(j)); } catch (e) { return; }
+  }
+
+  /**
+   * « C'était bien ? » entre deux niveaux : une fois par jour, par joueur et par jeu, après 3 minutes de jeu.
+   * @return {Promise} Toujours tenue, tout de suite s'il n'y a rien à demander
+   */
+  function avis() {
+    var cle = jeu + ' ' + (dernierJoueur().id || ''), jour = new Date().toDateString(), vus;
+    try { vus = JSON.parse(localStorage.getItem('mj-avis')) || {}; } catch (e) { vus = {}; }
+    if (robot || ouvert || parti || joue < 180 || vus[cle] === jour) return Promise.resolve();
+    vus[cle] = jour;
+    try { localStorage.setItem('mj-avis', JSON.stringify(vus)); } catch (e) { return Promise.resolve(); }
+    var reponse = demander({ titre: 'C\'était bien ?', choix: [{ nom: '😀', detail: 'Super' }, { nom: '🙂', detail: 'Ça va' }, { nom: '🙁', detail: 'Bof' }, 'Passer'], colonnes: 3, choisi: 3 });
+    question.section.lastChild.className = 'visages';
+    return reponse.then(function (i) {
+      if (i < 0 || i > 2) return null;
+      if (i < 2) return noter('Avis : ' + ['super', 'ça va'][i]);
+      return demander({ titre: 'Pourquoi ?', choix: ['Trop dur', 'Trop facile', 'Pas compris', 'Passer'], colonnes: 3, choisi: 3 }).then(function (k) {
+        noter('Avis : bof' + (k >= 0 && k < 3 ? ', ' + ['trop dur', 'trop facile', 'pas compris'][k] : ''));
+      });
+    });
+  }
+
+  /** Fait vibrer la manette utilisée, ou le téléphone. Sans effet ailleurs. force : 0 à 1. */
+  function vibrer(ms, force) {
+    if (robot) return;
+    try {
+      var m = geste === 'manette' && manettes().filter(function (n) { return n.index === active; })[0], v = m && m.vibrationActuator;
+      if (v && v.playEffect) v.playEffect('dual-rumble', { duration: ms, strongMagnitude: force, weakMagnitude: force * 0.6 }).catch(function () { return null; });
+      else if (geste === 'doigt' && navigator.vibrate) navigator.vibrate(ms);
+    } catch (e) { return; }
   }
 
   function annoncer(texte, duree) {
@@ -569,6 +674,7 @@
       }
       if (!ouvert && d > 0 && d < 1000) {
         partie.duree += d / 1000;
+        joue += d / 1000;
         partie.images++;
         partie.temps += d;
         if (d > 25) partie.lentes++;
@@ -594,5 +700,5 @@
     s.onerror = function () { annoncer('Le robot a besoin du réseau', 8000); };
     document.head.appendChild(s);
   });
-  window.MesJeux = { JOUEURS: JOUEURS, idJoueur: idJoueur, dernierJoueur: dernierJoueur, retenirJoueur: retenirJoueur, demander: demander, nommer: nommer, idPartie: idPartie, choisirPartie: choisirPartie, ouvrir: ouvrir, partir: partir, noter: noter, fige: function () { return ouvert; }, manetteVirtuelle: function (m) { virtuelle = m; } };
+  window.MesJeux = { JOUEURS: JOUEURS, idJoueur: idJoueur, dernierJoueur: dernierJoueur, retenirJoueur: retenirJoueur, demander: demander, nommer: nommer, idPartie: idPartie, choisirPartie: choisirPartie, ouvrir: ouvrir, partir: partir, noter: noter, commencer: commencer, souci: souci, finir: finir, avis: avis, vibrer: vibrer, fige: function () { return ouvert; }, manetteVirtuelle: function (m) { virtuelle = m; } };
 })();
