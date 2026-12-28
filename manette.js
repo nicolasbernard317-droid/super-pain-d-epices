@@ -1,5 +1,5 @@
 /**
- * manette - v1.1 - 28/12/2026
+ * manette - v1.2 - 28/12/2026
  * Commun à tous les jeux de la bibliothèque, à charger avant le code du jeu :
  * - la manette utilisée passe en premier, même si la télécommande d'un téléviseur occupe la première place ;
  * - pas de plein écran sur téléviseur : le navigateur y reprendrait la croix pour son curseur ;
@@ -39,9 +39,8 @@
     if (parti) return;
     parti = true;
     montrer('Retour à Mes jeux…', 1, 4000);
-    var venu = document.referrer.split(/[?#]/)[0].slice(-MENU.length) === MENU && history.length > 1;
-    if (venu) history.back();
-    setTimeout(function () { location.href = MENU; }, venu ? 900 : 0);
+    // Une page neuve, et non la page précédente : un téléviseur rendrait celle-ci agrandie
+    location.replace(MENU);
   }
   // Quitter un jeu ramène à la bibliothèque ; seul un jeu installé et ouvert directement se ferme vraiment
   var fermer = window.close;
