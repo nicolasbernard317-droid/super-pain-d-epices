@@ -1,18 +1,25 @@
 /**
- * manette - v2.0 - 28/12/2026
+ * manette - v2.1 - 28/12/2026
  * Socle commun à tous les jeux de « Mes jeux ». À charger en premier, avant le code du jeu.
  * Règle unique : croix = choisir, A = oui, B = retour, Start = pause du jeu, Select = écran « Continuer / Changer de jeu ».
  * - Le jeu reçoit la manette réellement utilisée, jamais le bouton Select, et rien pendant que l'écran commun est ouvert.
  * - Pendant cet écran, le jeu et ses sons sont figés.
  * - Manette éteinte en pleine partie : le jeu se fige et attend.
  * - Pas de plein écran sur téléviseur : le navigateur y reprendrait la croix pour son curseur.
+ * - Robot : lancé depuis le coin des parents, il joue avec les sauvegardes en lecture seule.
  * - Journal commun : fluidité, manettes, erreurs et temps de jeu, gardés sur l'appareil.
  */
 (function () {
   var MENU = '/Abysses/jeux/', CLE = 'journal-jeux', SELECT = 8, START = 9;
   var lireNatif = navigator.getGamepads, image = window.requestAnimationFrame.bind(window), annulerImage = window.cancelAnimationFrame.bind(window);
   var surTele = !!window.TVBro || /\bTV\b|SmartTV|GoogleTV|BRAVIA|AFT[A-Z]/i.test(navigator.userAgent);
-  var ouvert = false, parti = false, coupee = false;
+  var ouvert = false, parti = false, coupee = false, robot = false, virtuelle = null;
+  try { robot = sessionStorage.getItem('mj-robot') === 'oui'; } catch (e) { robot = false; }
+  if (robot) {
+    var ecrireNatif = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (cle, valeur) { if (cle === CLE) ecrireNatif.call(this, cle, valeur); };
+    Storage.prototype.removeItem = Storage.prototype.clear = function () {};
+  }
 
   // Manettes
   var RELACHE = { pressed: false, touched: false, value: 0 }, active = -1, repos = {}, libres = {};
@@ -34,6 +41,7 @@
     return { id: m.id, index: m.index, connected: true, mapping: m.mapping, timestamp: m.timestamp, buttons: boutons, axes: [].map.call(m.axes, function (v) { return muette ? 0 : v; }), vibrationActuator: m.vibrationActuator };
   }
   function pourLeJeu() {
+    if (robot) return virtuelle && !ouvert ? [virtuelle] : [];
     var l = manettes(), m = l.filter(function (n) { return n.index === active && utilisee(n); })[0] || l.filter(utilisee)[0];
     if (m) active = m.index;
     return l.filter(function (n) { return n.index === active; }).concat(l.filter(function (n) { return n.index !== active; })).map(copie);
@@ -81,7 +89,11 @@
   });
 
   // Journal : une ligne par partie, les 6 dernières de chaque jeu
-  var jeu = location.pathname.split('/')[1] || 'jeu', partie = { date: Date.now(), duree: 0, images: 0, temps: 0, lentes: 0, longues: 0, delais: 0, appuis: 0, menus: 0, coupures: 0, manettes: [], erreurs: [], ecran: '' };
+  var jeu = location.pathname.split('/')[1] || 'jeu', partie = { date: Date.now(), duree: 0, images: 0, temps: 0, lentes: 0, longues: 0, delais: 0, appuis: 0, menus: 0, coupures: 0, manettes: [], erreurs: [], ecran: '', robot: robot, resultats: [] };
+  function noter(texte) {
+    partie.resultats = partie.resultats.concat(String(texte).slice(0, 60)).slice(-12);
+    garder();
+  }
   function noterErreur(texte) {
     texte = String(texte || 'erreur').slice(0, 140);
     if (partie.erreurs.length < 6 && partie.erreurs.indexOf(texte) < 0) partie.erreurs.push(texte);
@@ -153,7 +165,7 @@
     coupee = sansManette === true;
     partie.menus++;
     figer();
-    ecrire(coupee ? 'Où est la manette ?' : 'On fait quoi ?', coupee ? 'Rallume-la, puis appuie sur A.' : 'Ton jeu t\'attend.');
+    ecrire(coupee ? 'Où est la manette ?' : robot ? 'Le robot joue' : 'On fait quoi ?', coupee ? 'Rallume-la, puis appuie sur A.' : robot ? 'Il ne touche pas à ta partie.' : 'Ton jeu t\'attend.');
     pastille.hidden = true;
     boite.hidden = false;
     viser(0);
@@ -164,6 +176,7 @@
     ouvert = coupee = false;
     boite.hidden = true;
     libres = {};
+    if (robot) aide = false;
     reprendre();
   }
   /** Va à « Mes jeux », sur une page neuve. */
@@ -197,6 +210,12 @@
 
   window.addEventListener('keydown', function (e) {
     geste = 'clavier';
+    if (robot && !ouvert && !e.repeat) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      ouvrir();
+      return;
+    }
     if (!ouvert) return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -207,6 +226,10 @@
   }, true);
   window.addEventListener('pointerdown', function () {
     geste = 'doigt';
+    if (robot) {
+      setTimeout(function () { ouvrir(); }, 60);
+      return;
+    }
     // Dans TV Bro, un toucher vient du curseur : le jeu ne reçoit plus la manette, une sortie est proposée
     if (window.TVBro) setTimeout(function () { annoncer('Changer de jeu', 6000); }, 50);
   }, true);
@@ -246,7 +269,7 @@
         else if (neufs.d) viser(1);
         if (neufs.a) valider(choix);
         else if (neufs.b || neufs.select) fermer();
-      } else if (neufs.select || tenuStart && t - tenuStart > 1200) {
+      } else if (neufs.select || robot && neufs.occupee || tenuStart && t - tenuStart > 1200) {
         tenuStart = Infinity;
         ouvrir();
       }
@@ -263,6 +286,10 @@
       if (coupee && ouvert && l.length > restantes) {
         coupee = false;
         ecrire('Te revoilà !', 'Appuie sur A pour continuer.');
+      }
+      if (robot && partie.duree > 1 && !aide) {
+        aide = true;
+        annoncer('Le robot joue', 1e9);
       }
       if (geste === 'manette' && !aide && partie.duree > 1) {
         aide = true;
@@ -289,5 +316,11 @@
     parti = false;
     fermer();
   });
-  window.MesJeux = { ouvrir: ouvrir, partir: partir, fige: function () { return ouvert; } };
+  if (robot) window.addEventListener('load', function () {
+    var s = document.createElement('script');
+    s.src = MENU + 'robot.js';
+    s.onerror = function () { annoncer('Le robot a besoin du réseau', 8000); };
+    document.head.appendChild(s);
+  });
+  window.MesJeux = { ouvrir: ouvrir, partir: partir, noter: noter, fige: function () { return ouvert; }, manetteVirtuelle: function (m) { virtuelle = m; } };
 })();
