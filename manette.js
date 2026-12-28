@@ -1,5 +1,5 @@
 /**
- * manette - v2.2 - 28/12/2026
+ * manette - v2.3 - 28/12/2026
  * Socle commun à tous les jeux de « Mes jeux ». À charger en premier, avant le code du jeu.
  * Règle unique : croix = choisir, A = oui, B = retour, Start = pause du jeu, Select = écran « Continuer / Changer de jeu ».
  * - Le jeu reçoit la manette réellement utilisée, jamais le bouton Select, et rien pendant que l'écran commun est ouvert.
@@ -116,6 +116,20 @@
   window.addEventListener('pagehide', garder);
   document.addEventListener('visibilitychange', function () { if (document.hidden) garder(); });
 
+  /** Où poser les écrans communs : en plein écran, seul le contenu de l'élément agrandi est visible. */
+  function hote() {
+    var e = document.fullscreenElement || document.webkitFullscreenElement;
+    return e && e !== document.documentElement && e.tagName !== 'CANVAS' ? e : document.body;
+  }
+  ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (n) {
+    document.addEventListener(n, function () {
+      ['mj-attente', 'mj-pastille', 'mj-ecran', 'mj-question'].forEach(function (id) {
+        var e = document.getElementById(id);
+        if (e && e.parentNode !== hote()) hote().appendChild(e);
+      });
+    });
+  });
+
   // Partie commune aux appareils : cherchée avant que le jeu ne lise ses sauvegardes, ou page relancée si elle est plus récente
   var cleJeu = jeu.toLowerCase(), partage = null, cachee = 0, avancee = false;
   try { partage = JSON.parse(localStorage.getItem('mj-partage')); } catch (e) { partage = null; }
@@ -139,9 +153,10 @@
       setTimeout(function () {
         if (!recherche || !document.body) return;
         panneau = document.createElement('div');
+        panneau.id = 'mj-attente';
         panneau.textContent = 'On retrouve ta partie…';
         panneau.style.cssText = 'position:fixed;inset:0;z-index:99997;display:flex;align-items:center;justify-content:center;color:#fff;background:#00205b;font:700 clamp(24px,6vmin,64px) "Segoe UI",Roboto,Arial,sans-serif;text-align:center';
-        document.body.appendChild(panneau);
+        hote().appendChild(panneau);
       }, 400);
     }
     var module = document.createElement('script');
@@ -211,8 +226,8 @@
     pastille.tabIndex = -1;
     isoler(pastille);
     pastille.addEventListener('click', function () { ouvrir(); });
-    document.body.appendChild(boite);
-    document.body.appendChild(pastille);
+    hote().appendChild(boite);
+    hote().appendChild(pastille);
   }
   function viser(i) {
     choix = i;
@@ -289,7 +304,7 @@
     });
     section.appendChild(grille);
     isoler(section);
-    document.body.appendChild(section);
+    hote().appendChild(section);
     pastille.hidden = true;
     if (!ouvert) figer();
     ouvert = true;
