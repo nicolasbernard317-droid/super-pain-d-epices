@@ -1,12 +1,12 @@
 /**
- * manette - v1.2 - 28/12/2026
+ * manette - v1.3 - 28/12/2026
  * Commun à tous les jeux de la bibliothèque, à charger avant le code du jeu :
  * - la manette utilisée passe en premier, même si la télécommande d'un téléviseur occupe la première place ;
  * - pas de plein écran sur téléviseur : le navigateur y reprendrait la croix pour son curseur ;
- * - Start ou Select tenu 1,5 s ramène à la bibliothèque « Mes jeux », comme le bouton Quitter du jeu.
+ * - Select tenu une demi-seconde, ou Start tenu 1,5 s, ramène à la bibliothèque « Mes jeux », comme le bouton Quitter du jeu.
  */
 (function () {
-  var MENU = '/Abysses/jeux/', TENUE = 1500, natif = navigator.getGamepads, active = -1, repos = {}, depuis = 0, parti = false, pastille = null, cacher = 0;
+  var MENU = '/Abysses/jeux/', natif = navigator.getGamepads, active = -1, repos = {}, depuis = 0, parti = false, pastille = null, cacher = 0;
   function manettes() {
     var l;
     try { l = natif ? natif.call(navigator) : []; } catch (e) { return []; }
@@ -73,12 +73,12 @@
   }
   function suivre(t) {
     requestAnimationFrame(suivre);
-    var tenu = !document.hidden && manettes().some(function (m) { return appuye(m, 8) || appuye(m, 9); });
+    var l = document.hidden ? [] : manettes(), select = l.some(function (m) { return appuye(m, 8); }), tenu = select || l.some(function (m) { return appuye(m, 9); }), duree = select ? 500 : 1500;
     if (!tenu) depuis = 0;
     else if (!depuis) depuis = t;
     if (tenu && !parti) {
-      if (t - depuis > 350) montrer('Garde appuyé : retour à Mes jeux', Math.min(1, (t - depuis) / TENUE), 300);
-      if (t - depuis > TENUE) retour();
+      if (t - depuis > (select ? 80 : 350)) montrer('Garde appuyé : retour à Mes jeux', Math.min(1, (t - depuis) / duree), 300);
+      if (t - depuis > duree) retour();
     }
     if (pastille && pastille.style.display !== 'none' && performance.now() > cacher) pastille.style.display = 'none';
   }
