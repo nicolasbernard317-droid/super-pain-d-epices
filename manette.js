@@ -1,5 +1,5 @@
 /**
- * manette - v2.6 - 29/12/2026
+ * manette - v2.7 - 29/12/2026
  * Socle commun à tous les jeux de « Mes jeux ». À charger en premier, avant le code du jeu.
  * Règle unique : croix = choisir, A = oui, B = retour, Start = pause du jeu, Select = écran « Continuer / Changer de jeu ».
  * - Le jeu reçoit la manette réellement utilisée, jamais le bouton Select, et rien pendant que l'écran commun est ouvert.
@@ -9,6 +9,7 @@
  * - Robot : lancé depuis le coin des parents, il joue avec les sauvegardes en lecture seule.
  * - Appareil relié au partage : la dernière partie est cherchée avant le début du jeu (synchro.js), 5 secondes au plus.
  * - « Qui joue ? » : mêmes joueurs dans tous les jeux, questions et saisie d'un prénom à la manette, au clavier ou au doigt.
+ * - Au doigt, chaque question montre un bouton « Retour » en haut à gauche : il fait comme B. Jamais sur un téléviseur.
  * - Jeu rangé dans le dossier d'un autre : son nom est lu dans data-jeu, sur la balise html de sa page.
  * - Journal commun : fluidité, manettes, erreurs et temps de jeu, gardés sur l'appareil. Appareil relié : envoyés tout seuls pendant le jeu.
  * - Essais : pour chaque niveau tenté, le résultat, la durée, le nombre d'essais et l'endroit de chaque souci. Un essai jamais fini est noté « arrêté ».
@@ -291,6 +292,7 @@
     '#mj-question{position:fixed;inset:0;z-index:99999;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:clamp(10px,2.4vmin,26px);padding:3vmin;color:#fff;background:#00205b;font-family:"Segoe UI",Roboto,Arial,sans-serif;text-align:center;touch-action:manipulation;-webkit-user-select:none;user-select:none}#mj-question[hidden]{display:none}' +
     '#mj-question h2{margin:0;font-size:clamp(24px,6.4vmin,64px);line-height:1.15;color:#fff}#mj-question p{margin:0;font-size:clamp(16px,3.2vmin,30px);color:#dcebfb}#mj-question p:empty{display:none}#mj-question output{min-height:1.3em;font-weight:700;font-size:clamp(26px,6vmin,60px);color:#7cc4fa}' +
     '#mj-question div{display:grid;gap:clamp(6px,1.6vmin,18px);width:min(94vw,150vmin)}#mj-question button{min-width:0;min-height:clamp(44px,10vmin,110px);padding:6px;border:0;border-radius:clamp(8px,1.8vmin,18px);outline:2px solid #3d65a8;color:#fff;background:#163a7a;font:700 clamp(18px,3.8vmin,38px)/1.15 "Segoe UI",Roboto,Arial,sans-serif;cursor:pointer}' +
+    '#mj-question .arriere{display:none;position:absolute;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));min-height:44px;padding:4px 16px;font-size:clamp(16px,3vmin,24px)}@media(pointer:coarse){#mj-question .arriere{display:block}}' +
     '#mj-question small{display:block;margin-top:4px;font-weight:400;font-size:.62em;color:#dcebfb}#mj-question button.vise{outline:clamp(4px,.9vmin,9px) solid #e07a00;background:#0077c8}#mj-question .lettres button{min-height:clamp(38px,9vmin,96px)}#mj-question .visages button:not(:last-child){font-size:clamp(44px,15vmin,150px)}#mj-question .visages small{margin:0;font-size:.32em;font-weight:700;color:#fff}' +
     '@media (orientation:portrait){#mj-ecran button{min-height:26vmin;width:min(80vw,70vmin)}}';
   var GESTES = ['pointerdown', 'pointermove', 'pointerup', 'touchstart', 'touchmove', 'touchend', 'mousedown', 'mousemove', 'mouseup', 'click', 'wheel'];
@@ -374,6 +376,15 @@
     section.innerHTML = '<h2></h2><p></p><output></output>';
     section.querySelector('h2').textContent = titre;
     section.querySelector('p').textContent = texte || '';
+    if (!surTele) {
+      // Au doigt, il n'y a pas de bouton B : le même retour, à toucher
+      var arriere = document.createElement('button');
+      arriere.type = 'button';
+      arriere.className = 'arriere';
+      arriere.textContent = '← Retour';
+      arriere.addEventListener('click', function () { if (question) question.repondre(-1); });
+      section.insertBefore(arriere, section.firstChild);
+    }
     grille.style.gridTemplateColumns = 'repeat(' + colonnes + ',minmax(0,1fr))';
     question = { section: section, boutons: [], colonnes: colonnes, rang: 0, repondre: repondre, taper: null };
     libelles.forEach(function (l, i) {
