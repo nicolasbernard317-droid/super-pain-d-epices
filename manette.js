@@ -1,5 +1,5 @@
 /**
- * manette - v2.5 - 28/12/2026
+ * manette - v2.6 - 29/12/2026
  * Socle commun à tous les jeux de « Mes jeux ». À charger en premier, avant le code du jeu.
  * Règle unique : croix = choisir, A = oui, B = retour, Start = pause du jeu, Select = écran « Continuer / Changer de jeu ».
  * - Le jeu reçoit la manette réellement utilisée, jamais le bouton Select, et rien pendant que l'écran commun est ouvert.
@@ -10,7 +10,7 @@
  * - Appareil relié au partage : la dernière partie est cherchée avant le début du jeu (synchro.js), 5 secondes au plus.
  * - « Qui joue ? » : mêmes joueurs dans tous les jeux, questions et saisie d'un prénom à la manette, au clavier ou au doigt.
  * - Jeu rangé dans le dossier d'un autre : son nom est lu dans data-jeu, sur la balise html de sa page.
- * - Journal commun : fluidité, manettes, erreurs et temps de jeu, gardés sur l'appareil.
+ * - Journal commun : fluidité, manettes, erreurs et temps de jeu, gardés sur l'appareil. Appareil relié : envoyés tout seuls pendant le jeu.
  * - Essais : pour chaque niveau tenté, le résultat, la durée, le nombre d'essais et l'endroit de chaque souci. Un essai jamais fini est noté « arrêté ».
  * - « C'était bien ? » : trois visages, une fois par jour et par jeu au plus, « Passer » est déjà choisi.
  */
@@ -111,6 +111,24 @@
     if (partie.resultats.length >= RESULTATS) tournerFiche();
     partie.resultats.push(String(texte).slice(0, 110));
     garder();
+    programmerEnvoi(4000);
+  }
+  // Envoi du journal, sur un appareil relié : après un résultat, et au début d'un jeu pour ce qui restait
+  var minuteurEnvoi = 0;
+  function programmerEnvoi(delai) {
+    if (robot || !partage || !partage.code || partage.refus) return;
+    clearTimeout(minuteurEnvoi);
+    minuteurEnvoi = setTimeout(function () {
+      if (navigator.onLine === false) return;
+      if (window.Synchro) {
+        window.Synchro.synchroniser({ jeux: [], journal: true });
+        return;
+      }
+      var s = document.createElement('script');
+      s.src = MENU + 'synchro.js';
+      s.onload = function () { window.Synchro.synchroniser({ jeux: [], journal: true }); };
+      document.head.appendChild(s);
+    }, delai);
   }
 
   // Essais : un niveau tenté, avec l'endroit de chaque souci
@@ -205,10 +223,11 @@
   // Partie commune aux appareils : cherchée avant que le jeu ne lise ses sauvegardes, ou page relancée si elle est plus récente
   var cleJeu = jeu.toLowerCase(), partage = null, cachee = 0, avancee = false;
   try { partage = JSON.parse(localStorage.getItem('mj-partage')); } catch (e) { partage = null; }
+  programmerEnvoi(9000);
   if (partage && partage.code && !partage.refus && !robot && (partage.actifs || {})[cleJeu]) {
     var lue = localStorage.getItem(partage.actifs[cleJeu]), fraiche = Math.abs(Date.now() - partage.dernier) < 25000 || navigator.onLine === false, panneau = null;
     recherche = !fraiche;
-    var commencer = function () {
+    var demarrerJeu = function () {
       if (window.Synchro) window.Synchro.suivreJeu(cleJeu, lue);
       if (!recherche) return;
       if (localStorage.getItem(partage.actifs[cleJeu]) !== lue) {
@@ -221,7 +240,7 @@
       if (!ouvert) reprendre();
     };
     if (recherche) {
-      setTimeout(commencer, 5000);
+      setTimeout(demarrerJeu, 5000);
       setTimeout(function () {
         if (!recherche || !document.body) return;
         panneau = document.createElement('div');
@@ -233,15 +252,15 @@
     }
     var module = document.createElement('script');
     module.src = MENU + 'synchro.js';
-    module.onerror = commencer;
+    module.onerror = demarrerJeu;
     module.onload = function () {
       if (!recherche) {
-        commencer();
+        demarrerJeu();
         return;
       }
       window.Synchro.synchroniser({ jeux: [cleJeu] }).then(function (b) {
         if (recherche && b.change) location.reload();
-        else commencer();
+        else demarrerJeu();
       });
     };
     document.head.appendChild(module);
@@ -556,11 +575,12 @@
   }
 
   // « Quitter » dans un jeu ramène à « Mes jeux » ; seul un jeu installé et ouvert directement se ferme vraiment
-  var fermerNatif = window.close;
+  // Regardé dès l'ouverture : plus tard, un onglet mis en plein écran au doigt passerait pour un jeu installé
+  var fermerNatif = window.close, installe = window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches && !document.fullscreenElement;
   window.close = function () {
-    var seul = window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches, venu = false;
+    var venu = false;
     try { venu = !!sessionStorage.getItem('mes-jeux'); } catch (e) { venu = false; }
-    if (seul && !venu && !window.TVBro) fermerNatif.call(window);
+    if (installe && !venu && !window.TVBro) fermerNatif.call(window);
     else partir();
   };
 
